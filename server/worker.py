@@ -16,6 +16,7 @@ from .app.config import get_settings
 from .app.db import engine, init_db
 from .app.services.alerts import Rule, Transition, evaluate, load_rules
 from .app.services.notifier import format_message, send_discord, send_ntfy
+from .app.services.retention import purge_expired
 
 logger = logging.getLogger("watchpost.worker")
 
@@ -81,7 +82,16 @@ def main() -> None:
     )
     if not settings.alert_url:
         logger.warning("Falta WATCHPOST_ALERT_URL: las alertas solo se registrarán")
+    if settings.retention_days > 0:
+        logger.info(
+            "Retención: %s días, limpieza cada %ss",
+            settings.retention_days,
+            settings.retention_interval_seconds,
+        )
+    else:
+        logger.info("Retención desactivada (WATCHPOST_RETENTION_DAYS=0)")
 
+    next_retention = 0.0
     try:
         while True:
             with Session(engine) as session:
@@ -89,6 +99,19 @@ def main() -> None:
                     run_once(session, rules, settings.alert_channel, settings.alert_url)
                 except Exception:  # noqa: BLE001
                     logger.exception("Falló una evaluación de alertas")
+
+            if settings.retention_days > 0 and time.monotonic() >= next_retention:
+                try:
+                    # Sesión aparte: una limpieza no debe arrastrar el estado de una
+                    # evaluación que haya fallado.
+                    with Session(engine) as session:
+                        deleted = purge_expired(session, settings.retention_days)
+                    if deleted:
+                        logger.info("Retención: %s puntos borrados", deleted)
+                except Exception:  # noqa: BLE001
+                    logger.exception("Falló la limpieza de retención")
+                next_retention = time.monotonic() + settings.retention_interval_seconds
+
             time.sleep(settings.alert_interval_seconds)
     except KeyboardInterrupt:
         logger.info("Worker detenido")

@@ -3,9 +3,10 @@
 Mini Datadog autohospedado en Python. Un agente mide CPU, memoria y disco de una
 máquina, los envía por HTTP a una API, y un dashboard muestra el estado.
 
-**Estado: v0.3.0 — alertas por umbral.** El recorrido completo funciona
-(agente → API → SQLite → dashboard → worker → Discord/ntfy) y la gráfica histórica
-responde en milisegundos. Docker y CI llegan en v0.4.
+**Estado: v0.3.0 — alertas por umbral y retención de 30 días.** El recorrido
+completo funciona (agente → API → SQLite → dashboard → worker → Discord/ntfy),
+la gráfica histórica responde en milisegundos y la base se limpia sola. Docker y
+CI completan la v0.4.
 
 ## Qué hace hoy
 
@@ -18,6 +19,8 @@ responde en milisegundos. Docker y CI llegan en v0.4.
   dashboard lo pinta con rangos de 15 min, 1 h, 24 h y 7 días.
 - Un worker evalúa reglas de umbral sobre ventanas sostenidas y avisa a Discord o
   ntfy (con histéresis, sin repetir el mensaje mientras el problema siga).
+- La base conserva 30 días de métricas por defecto: el worker borra lo viejo por
+  lotes al arrancar y cada 6 horas.
 
 ## Requisitos
 
@@ -134,6 +137,28 @@ envíes datos sensibles, no pegues la URL en Git, README, notas o capturas, y si
 se filtra, cambia el tema. Para ACL real, autohospeda ntfy o usa sus temas
 reservados de pago. La URL vive solo en `.env`, que está ignorado por Git.
 
+## Retención
+
+El worker borra los puntos más antiguos que la ventana de retención al arrancar
+y después cada `WATCHPOST_RETENTION_INTERVAL_SECONDS` (6 horas por defecto).
+Solo se borran puntos de métricas: los hosts y los estados de alerta se
+conservan. El borrado va por lotes de 5.000 para no bloquear la ingesta.
+
+| Variable | Uso |
+|---|---|
+| `WATCHPOST_RETENTION_DAYS` | Días de histórico que se conservan; `0` desactiva la limpieza (30 por defecto) |
+| `WATCHPOST_RETENTION_INTERVAL_SECONDS` | Cada cuánto limpia el worker (21600 = 6 h) |
+
+Para limpiar a mano, sin esperar al worker:
+
+```powershell
+python -m server.retention
+```
+
+Con 30 días, la tabla se queda en unas 780.000 filas por host (3 métricas cada
+10 s) y la gráfica de 7 días no se ve afectada. La retención solo corre con el
+worker: si está apagado, la base sigue creciendo.
+
 ## Arquitectura
 
 ```
@@ -160,6 +185,7 @@ reservados de pago. La URL vive solo en `.env`, que está ignorado por Git.
 | Streamlit | React | Un solo lenguaje mientras se aprende |
 | Sin asyncio en el agente | `asyncio` + `httpx.AsyncClient` | Un `while` con `sleep` es suficiente y se depura mejor |
 | URL de alerta como secreto | Guardarla en `rules.toml` o en el código | `.env` está ignorado; en ntfy el tema es la contraseña y no debe acabar en logs ni capturas |
+| Retención en el worker y por lotes | Un `DELETE` único o un cron aparte | El worker ya corre siempre; los lotes sueltan el bloqueo de escritura y no añaden otra pieza que mantener |
 
 ## Pruebas
 
@@ -175,7 +201,8 @@ Las de la serie siembran fechas fijas y comprueban la agregación por cubos, el
 borde exclusivo de `to`, los cubos parciales y los errores de rango.
 Las de alertas comprueban la ventana sostenida, la histéresis, la cobertura con
 muestras desalineadas, el formato del mensaje y que la URL del canal no acabe en
-los logs.
+los logs. Las de retención comprueban el corte estricto, el borrado por lotes,
+la desactivación con `0` y que los hosts y los estados de alerta sobreviven.
 
 ## Limitaciones conocidas
 
@@ -186,11 +213,14 @@ los logs.
   resuelve sola (fase 4).
 - El canal ntfy.sh es público y best-effort: los mensajes se cachean 12 h y, si el
   servicio cae, la transición se pierde (el worker sigue funcionando).
+- La retención solo corre con el worker: si está apagado, la base sigue creciendo.
+- El borrado por fecha recorre la tabla porque no hay un índice dedicado a `ts`;
+  con 30 días de datos es aceptable.
 - Probado en Windows 11 y en Ubuntu 22.04 (WSL2); el dashboard solo se ha abierto en local.
 
 ## Hoja de ruta
 
 - **v0.2** Histórico de métricas y gráficas por rango, con downsampling por cubos. ✅
 - **v0.3** Reglas de alerta, worker evaluador y notificación a Discord o ntfy. ✅
-- **v0.4** Retención, Docker Compose y CI en GitHub Actions.
+- **v0.4** Retención ✅, Docker Compose y CI en GitHub Actions.
 - **v1.0** README de portafolio, diagrama, GIF y release.
