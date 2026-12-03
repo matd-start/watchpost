@@ -3,10 +3,9 @@
 Mini Datadog autohospedado en Python. Un agente mide CPU, memoria y disco de una
 máquina, los envía por HTTP a una API, y un dashboard muestra el estado.
 
-**Estado: v0.3.0 — alertas por umbral y retención de 30 días.** El recorrido
-completo funciona (agente → API → SQLite → dashboard → worker → Discord/ntfy),
-la gráfica histórica responde en milisegundos y la base se limpia sola. Docker y
-CI completan la v0.4.
+**Estado: v0.4 en curso — retención de 30 días.** El recorrido completo funciona
+(agente → API → SQLite → dashboard → worker → Discord/ntfy), la gráfica histórica
+responde en milisegundos y la base se limpia sola. Docker y CI completan la v0.4.
 
 ## Qué hace hoy
 
@@ -214,6 +213,8 @@ la desactivación con `0` y que los hosts y los estados de alerta sobreviven.
 - El canal ntfy.sh es público y best-effort: los mensajes se cachean 12 h y, si el
   servicio cae, la transición se pierde (el worker sigue funcionando).
 - La retención solo corre con el worker: si está apagado, la base sigue creciendo.
+- La limpieza corre en el mismo hilo que el evaluador: con un atraso muy grande,
+  la siguiente evaluación de alertas espera a que termine.
 - El borrado por fecha recorre la tabla porque no hay un índice dedicado a `ts`;
   con 30 días de datos es aceptable.
 - Probado en Windows 11 y en Ubuntu 22.04 (WSL2); el dashboard solo se ha abierto en local.
